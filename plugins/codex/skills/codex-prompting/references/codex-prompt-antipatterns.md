@@ -1,6 +1,6 @@
 # Codex Prompt Anti-Patterns
 
-Avoid these when prompting Codex or GPT-5.4.
+Avoid these when prompting Codex.
 
 ## Vague task framing
 
@@ -50,6 +50,7 @@ Better:
 ```xml
 <default_follow_through_policy>
 Keep going until you have enough evidence to identify the root cause confidently.
+Stop at denied actions and report them.
 </default_follow_through_policy>
 ```
 
