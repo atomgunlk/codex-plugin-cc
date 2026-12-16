@@ -641,8 +641,8 @@ async function withAppServer(cwd, fn) {
   }
 }
 
-async function withDirectAppServer(cwd, fn) {
-  const client = await CodexAppServerClient.connect(cwd, { disableBroker: true });
+async function withDirectAppServer(cwd, fn, options = {}) {
+  const client = await CodexAppServerClient.connect(cwd, { disableBroker: true, env: options.env });
   try {
     return await fn(client);
   } finally {
@@ -650,7 +650,7 @@ async function withDirectAppServer(cwd, fn) {
   }
 }
 
-function resolveCodexHome() {
+export function resolveCodexHome() {
   return path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
 }
 
@@ -1089,7 +1089,7 @@ export async function importExternalAgentSession(cwd, options = {}) {
       threadId,
       stderr: cleanCodexStderr(client.stderr)
     };
-  });
+  }, { env: options.env });
 }
 
 export async function runAppServerTurn(cwd, options = {}) {

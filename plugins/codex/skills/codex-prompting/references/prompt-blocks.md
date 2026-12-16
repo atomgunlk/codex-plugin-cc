@@ -1,6 +1,6 @@
 # Prompt Blocks
 
-Use these blocks selectively when composing Codex or GPT-5.4 prompts.
+Use these blocks selectively when composing Codex prompts.
 Wrap each block in the XML tag shown in its heading.
 
 ## Core Wrapper
@@ -37,6 +37,7 @@ Use when you want concise prose instead of a schema.
 <compact_output_contract>
 Keep the final answer compact and structured.
 Do not include long scene-setting or repeated recap.
+Never drop a blocker or a skipped check to save space.
 </compact_output_contract>
 ```
 
@@ -44,12 +45,12 @@ Do not include long scene-setting or repeated recap.
 
 ### `default_follow_through_policy`
 
-Use when Codex should act without asking routine questions.
+Use when Codex should act on routine choices by itself.
 
 ```xml
 <default_follow_through_policy>
 Default to the most reasonable low-risk interpretation and keep going.
-Only stop to ask questions when a missing detail changes correctness, safety, or an irreversible action.
+If a missing detail changes correctness, safety, or an irreversible action, stop and report what you need.
 </default_follow_through_policy>
 ```
 
@@ -122,7 +123,7 @@ Use for write-capable or potentially broad tasks.
 <action_safety>
 Keep changes tightly scoped to the stated task.
 Avoid unrelated refactors, renames, or cleanup unless they are required for correctness.
-Call out any risky or irreversible action before taking it.
+Do not take destructive or irreversible actions that the task did not ask for. Report them as a next step instead.
 </action_safety>
 ```
 

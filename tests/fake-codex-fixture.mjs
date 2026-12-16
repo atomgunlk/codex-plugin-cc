@@ -368,6 +368,12 @@ rl.on("line", (line) => {
           throw new Error("missing external session migration");
         }
         const sourcePath = fs.realpathSync(session.path);
+        const importRoot = path.join(process.env.HOME, ".claude", "projects");
+        if (!fs.existsSync(importRoot) || !sourcePath.startsWith(fs.realpathSync(importRoot) + path.sep)) {
+          send({ id: message.id, result: {} });
+          send({ method: "externalAgentConfig/import/completed", params: {} });
+          break;
+        }
         const contents = fs.readFileSync(sourcePath, "utf8");
         const contentSha256 = crypto.createHash("sha256").update(contents).digest("hex");
         const ledger = loadImportLedger();

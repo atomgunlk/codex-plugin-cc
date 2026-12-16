@@ -1,6 +1,6 @@
 # Codex Prompt Recipes
 
-Use these as starting templates for Codex task prompts or other Codex/GPT-5.4 prompt construction.
+Use these as starting templates for Codex task prompts.
 Copy the smallest recipe that fits the task, then trim anything you do not need.
 In `codex:codex-rescue`, run diagnosis and fix-oriented recipes in write mode by default unless the user explicitly asked for read-only behavior.
 
@@ -21,7 +21,7 @@ Return a compact diagnosis with:
 
 <default_follow_through_policy>
 Keep going until you have enough evidence to identify the root cause confidently.
-Only stop to ask questions when a missing detail changes correctness materially.
+If a missing detail changes correctness materially, stop and report what you need.
 </default_follow_through_policy>
 
 <verification_loop>
@@ -60,12 +60,14 @@ Do not stop after identifying the issue without applying the fix.
 </completeness_contract>
 
 <verification_loop>
-Before finalizing, verify that the fix matches the task requirements and that the changed code is coherent.
+Reproduce the issue first when possible.
+After the fix, rerun the repro and the smallest relevant checks. Report the commands and results.
 </verification_loop>
 
 <action_safety>
 Keep changes tightly scoped to the stated task.
-Avoid unrelated refactors or cleanup.
+Avoid unrelated refactors, renames, or cleanup unless they are required for correctness.
+Do not take destructive or irreversible actions that the task did not ask for. Report them as a next step instead.
 </action_safety>
 ```
 
@@ -128,7 +130,7 @@ Prefer primary sources.
 
 ```xml
 <task>
-Diagnose why this existing prompt is underperforming and propose the smallest high-leverage changes to improve it for Codex or GPT-5.4.
+Diagnose why this existing prompt is underperforming and propose the smallest high-leverage changes to improve it for Codex.
 </task>
 
 <structured_output_contract>

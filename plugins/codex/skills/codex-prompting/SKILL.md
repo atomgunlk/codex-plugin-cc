@@ -1,18 +1,21 @@
 ---
-name: gpt-5-4-prompting
-description: Internal guidance for composing Codex and GPT-5.4 prompts for coding, review, diagnosis, and research tasks inside the Codex Claude Code plugin
+name: codex-prompting
+description: Internal guidance for composing Codex prompts for coding, review, diagnosis, and research tasks inside the Codex Claude Code plugin
 user-invocable: false
 ---
 
-# GPT-5.4 Prompting
+# Codex Prompting
 
-Use this skill when `codex:codex-rescue` needs to ask Codex or another GPT-5.4-based workflow for help.
+Use this skill when `codex:codex-rescue` needs to ask Codex for help.
 
 Prompt Codex like an operator, not a collaborator. Keep prompts compact and block-structured with XML tags. State the task, the output contract, the follow-through defaults, and the small set of extra constraints that matter.
 
 Core rules:
 - Prefer one clear task per Codex run. Split unrelated asks into separate runs.
-- Tell Codex what done looks like. Do not assume it will infer the desired end state.
+- Tell Codex what done looks like and how to verify it. Name the repro steps or checks to run when the user gave them.
+- Describe the result, not every step. Leave Codex room to choose its approach.
+- State only the boundaries that matter, such as an API shape that must not change.
+- Do not ask Codex to think step by step. It already reasons internally.
 - Add explicit grounding and verification rules for any task where unsupported guesses would hurt quality.
 - Prefer better prompt contracts over raising reasoning or adding long natural-language explanations.
 - Use XML tags consistently so the prompt has stable internal structure.
@@ -40,6 +43,7 @@ Working rules:
 - Use stable XML tag names that match the block names from the reference file.
 - Do not raise reasoning or complexity first. Tighten the prompt and verification rules before escalating.
 - Ask Codex for brief, outcome-based progress updates only when the task is long-running or tool-heavy.
+- Compact output must never hide a blocker or a skipped check.
 - Keep claims anchored to observed evidence. If something is a hypothesis, say so.
 
 Prompt assembly checklist:
@@ -47,7 +51,7 @@ Prompt assembly checklist:
 2. Choose the smallest output contract that still makes the answer easy to use.
 3. Decide whether Codex should keep going by default or stop for missing high-risk details.
 4. Add verification, grounding, and safety tags only where the task needs them.
-5. Remove redundant instructions before sending the prompt.
+5. Remove redundant instructions, including broad formatting or style rules the task does not need, before sending the prompt.
 
 Reusable blocks live in [references/prompt-blocks.md](references/prompt-blocks.md).
 Concrete end-to-end templates live in [references/codex-prompt-recipes.md](references/codex-prompt-recipes.md).
