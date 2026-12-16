@@ -5,7 +5,16 @@ Use Codex from inside Claude Code for code reviews or to delegate tasks to Codex
 This plugin is for Claude Code users who want an easy way to start using Codex from the workflow
 they already have.
 
-<video src="./docs/plugin-demo.webm" controls muted playsinline autoplay></video>
+> [!NOTE]
+> This is a fork of [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc). It is not an official OpenAI release.
+
+## Changes In This Fork
+
+- `/codex:transfer` works with a custom `CLAUDE_CONFIG_DIR`
+- `--effort` also accepts `max` and `ultra`
+- the short alias for a retired model is removed, so `--model` needs a full model name
+- the Codex prompt guidance is updated, and its skill is renamed from `gpt-5-4-prompting` to `codex-prompting`
+- `/codex:adversarial-review` asks Codex to say in the summary what it could not inspect
 
 ## What You Get
 
@@ -21,10 +30,12 @@ they already have.
 
 ## Install
 
+If you already installed the OpenAI version, [remove it first](#switching-from-the-openai-version). Both versions use the same marketplace name.
+
 Add the marketplace in Claude Code:
 
 ```bash
-/plugin marketplace add openai/codex-plugin-cc
+/plugin marketplace add atomgunlk/codex-plugin-cc
 ```
 
 Install the plugin:
@@ -70,6 +81,24 @@ One simple first run is:
 /codex:review --background
 /codex:status
 /codex:result
+```
+
+### Switching From The OpenAI Version
+
+Run these commands in a terminal, then follow the install steps above. `--keep-data` keeps the plugin's stored data.
+
+```bash
+claude plugin uninstall codex@openai-codex --keep-data
+claude plugin marketplace remove openai-codex
+```
+
+### Updating
+
+Run these commands in a terminal, then run `/reload-plugins` in Claude Code:
+
+```bash
+claude plugin marketplace update openai-codex
+claude plugin update codex@openai-codex
 ```
 
 ## Usage
@@ -134,6 +163,8 @@ Use it when you want Codex to:
 - continue a previous Codex task
 - take a faster or cheaper pass with a smaller model
 
+Codex can edit files in your repository during a rescue task. If you only want an analysis, say so in the request.
+
 > [!NOTE]
 > Depending on the task and the model you choose these tasks might take a long time and it's generally recommended to force the task to be in the background or move the agent to the background.
 
@@ -175,7 +206,9 @@ Examples:
 /codex:transfer --source ~/.claude/projects/-Users-me-repo/<session-id>.jsonl
 ```
 
-The plugin's existing `SessionStart` hook supplies the current transcript path automatically; `--source` is available as a manual override. The transfer uses Codex's external-agent session importer, so it follows the same conversion rules as importing Claude history in the Codex App and creates visible turns that can be continued in the App or TUI. The source must be under `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`. Codex reads the original file in both cases. Also, older Codex versions that do not expose session import must be upgraded before using this command.
+The plugin's existing `SessionStart` hook supplies the current transcript path automatically; `--source` is available as a manual override. The transfer uses Codex's external-agent session importer, so it follows the same conversion rules as importing Claude history in the Codex App and creates visible turns that can be continued in the App or TUI. The source must be under `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`. Codex reads the original file in both cases.
+
+Older Codex versions that do not expose session import must be upgraded before using this command.
 
 ### `/codex:status`
 
@@ -287,7 +320,7 @@ Check out the Codex docs for more [configuration options](https://developers.ope
 
 ### Moving The Work Over To Codex
 
-Delegated tasks and any [stop gate](#what-does-the-review-gate-do) run can also be directly resumed inside Codex by running `codex resume` either with the specific session ID you received from running `/codex:result` or `/codex:status` or by selecting it from the list.
+Delegated tasks and any [stop gate](#enabling-review-gate) run can also be directly resumed inside Codex by running `codex resume` either with the specific session ID you received from running `/codex:result` or `/codex:status` or by selecting it from the list.
 
 This way you can review the Codex work or continue the work there.
 
