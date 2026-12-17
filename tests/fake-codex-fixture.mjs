@@ -288,6 +288,9 @@ rl.on("line", (line) => {
       case "initialize":
         state.capabilities = message.params.capabilities || null;
         saveState(state);
+        if (BEHAVIOR === "stdout-noise") {
+          process.stdout.write("SUCCESS: The process with PID 1234 has been terminated.\\n");
+        }
         send({ id: message.id, result: { userAgent: "fake-codex-app-server" } });
         break;
 
@@ -369,16 +372,31 @@ rl.on("line", (line) => {
         }
         const sourcePath = fs.realpathSync(session.path);
         const importRoot = path.join(process.env.HOME, ".claude", "projects");
+        const importResults = { itemType: "SESSIONS", successes: [], failures: [] };
+        const completeImport = () => {
+          send({ id: message.id, result: { importId: "import_1" } });
+          send({ method: "externalAgentConfig/import/completed", params: { importId: "import_1", itemTypeResults: [importResults] } });
+        };
         if (!fs.existsSync(importRoot) || !sourcePath.startsWith(fs.realpathSync(importRoot) + path.sep)) {
-          send({ id: message.id, result: {} });
-          send({ method: "externalAgentConfig/import/completed", params: {} });
+          importResults.failures.push({ itemType: "SESSIONS", message: "external agent session was not detected for import: " + sourcePath });
+          completeImport();
+          break;
+        }
+        // Rust canonicalize returns verbatim paths on Windows.
+        const ledgerSourcePath = process.platform === "win32" ? "\\\\\\\\?\\\\" + sourcePath : sourcePath;
+        // Real Codex skips a repeated import without an error when the file changes meanwhile.
+        if (BEHAVIOR === "external-import-skips-once" && !state.skippedImport) {
+          state.skippedImport = true;
+          saveState(state);
+          fs.appendFileSync(sourcePath, JSON.stringify({ type: "assistant", message: { content: "still writing" } }) + "\\n");
+          completeImport();
           break;
         }
         const contents = fs.readFileSync(sourcePath, "utf8");
         const contentSha256 = crypto.createHash("sha256").update(contents).digest("hex");
         const ledger = loadImportLedger();
         let record = ledger.records.find(
-          (candidate) => candidate.source_path === sourcePath && candidate.content_sha256 === contentSha256
+          (candidate) => candidate.source_path === ledgerSourcePath && candidate.content_sha256 === contentSha256
         );
         let thread;
         if (record) {
@@ -395,7 +413,7 @@ rl.on("line", (line) => {
           thread.visibleMessages = messages;
           state.lastExternalAgentImport = { sourcePath, threadId: thread.id, messages };
           record = {
-            source_path: sourcePath,
+            source_path: ledgerSourcePath,
             content_sha256: contentSha256,
             imported_thread_id: thread.id,
             imported_at: now(),
@@ -404,9 +422,12 @@ rl.on("line", (line) => {
           ledger.records.push(record);
           saveState(state);
           saveImportLedger(ledger);
+          importResults.successes.push({ itemType: "SESSIONS", cwd: session.cwd, source: ledgerSourcePath, target: thread.id, title });
         }
-        send({ id: message.id, result: {} });
-        send({ method: "externalAgentConfig/import/completed", params: {} });
+        if (BEHAVIOR === "external-import-live-session") {
+          fs.appendFileSync(sourcePath, JSON.stringify({ type: "assistant", message: { content: "still writing" } }) + "\\n");
+        }
+        completeImport();
         break;
       }
 

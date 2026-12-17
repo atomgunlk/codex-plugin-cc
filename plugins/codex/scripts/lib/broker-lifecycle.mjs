@@ -6,11 +6,15 @@ import process from "node:process";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createBrokerEndpoint, parseBrokerEndpoint } from "./broker-endpoint.mjs";
+import { terminateProcessTree } from "./process.mjs";
 import { resolveStateDir } from "./state.mjs";
 
 export const PID_FILE_ENV = "CODEX_COMPANION_APP_SERVER_PID_FILE";
 export const LOG_FILE_ENV = "CODEX_COMPANION_APP_SERVER_LOG_FILE";
 const BROKER_STATE_FILE = "broker.json";
+// Codex needs 3 to 4 seconds to start on Windows.
+const BROKER_START_TIMEOUT_MS = 15000;
+const BROKER_PROBE_TIMEOUT_MS = 1000;
 
 export function createBrokerSessionDir(prefix = "cxc-") {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -21,18 +25,24 @@ function connectToEndpoint(endpoint) {
   return net.createConnection({ path: target.path });
 }
 
-export async function waitForBrokerEndpoint(endpoint, timeoutMs = 2000) {
+function canConnect(endpoint, timeoutMs) {
+  return new Promise((resolve) => {
+    const socket = connectToEndpoint(endpoint);
+    const finish = (ready) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(ready);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    socket.on("connect", () => finish(true));
+    socket.on("error", () => finish(false));
+  });
+}
+
+export async function waitForBrokerEndpoint(endpoint, timeoutMs = BROKER_START_TIMEOUT_MS, isAlive = () => true) {
   const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const ready = await new Promise((resolve) => {
-      const socket = connectToEndpoint(endpoint);
-      socket.on("connect", () => {
-        socket.end();
-        resolve(true);
-      });
-      socket.on("error", () => resolve(false));
-    });
-    if (ready) {
+  while (Date.now() - start < timeoutMs && isAlive()) {
+    if (await canConnect(endpoint, BROKER_PROBE_TIMEOUT_MS)) {
       return true;
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -62,7 +72,8 @@ export function spawnBrokerProcess({ scriptPath, cwd, endpoint, pidFile, logFile
     cwd,
     env,
     detached: true,
-    stdio: ["ignore", logFd, logFd]
+    stdio: ["ignore", logFd, logFd],
+    windowsHide: true
   });
   child.unref();
   fs.closeSync(logFd);
@@ -104,7 +115,7 @@ async function isBrokerEndpointReady(endpoint) {
     return false;
   }
   try {
-    return await waitForBrokerEndpoint(endpoint, 150);
+    return await canConnect(endpoint, BROKER_PROBE_TIMEOUT_MS);
   } catch {
     return false;
   }
@@ -146,15 +157,16 @@ export async function ensureBrokerSession(cwd, options = {}) {
     env: options.env ?? process.env
   });
 
-  const ready = await waitForBrokerEndpoint(endpoint, options.timeoutMs ?? 2000);
+  const isAlive = () => child.exitCode === null && child.signalCode === null;
+  const ready = await waitForBrokerEndpoint(endpoint, options.timeoutMs, isAlive);
   if (!ready) {
     teardownBrokerSession({
       endpoint,
       pidFile,
       logFile,
       sessionDir,
-      pid: child.pid ?? null,
-      killProcess: options.killProcess ?? null
+      pid: isAlive() ? (child.pid ?? null) : null,
+      killProcess: options.killProcess ?? terminateProcessTree
     });
     return null;
   }

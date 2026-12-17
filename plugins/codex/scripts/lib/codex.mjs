@@ -50,6 +50,8 @@ const DEFAULT_CONTINUE_PROMPT =
   "Continue from the current thread state. Pick the next highest-value step and follow through until the task is resolved.";
 const EXTERNAL_AGENT_IMPORT_COMPLETED = "externalAgentConfig/import/completed";
 const EXTERNAL_AGENT_IMPORT_TIMEOUT_MS = 2 * 60 * 1000;
+const IMPORT_RETRIES = 5;
+const IMPORT_RETRY_DELAY_MS = 300;
 
 function cleanCodexStderr(stderr) {
   return stderr
@@ -658,20 +660,27 @@ function sourceContentSha256(sourcePath) {
   return crypto.createHash("sha256").update(fs.readFileSync(sourcePath)).digest("hex");
 }
 
-function importedThreadIdForSource(sourcePath) {
+// Codex records Windows paths in the verbatim form, such as \\?\C:\Users.
+export function comparablePath(value, platform = process.platform) {
+  if (platform !== "win32") {
+    return value;
+  }
+  return String(value).replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, "").toLowerCase();
+}
+
+function importedThreadIdForSource(sourcePath, contentHashes) {
   const ledgerPath = path.join(resolveCodexHome(), "external_agent_session_imports.json");
   if (!fs.existsSync(ledgerPath)) {
     return null;
   }
   const ledger = readJsonFile(ledgerPath);
-  const canonicalSource = fs.realpathSync(sourcePath);
-  const contentSha256 = sourceContentSha256(canonicalSource);
+  const canonicalSource = comparablePath(fs.realpathSync(sourcePath));
   const records = Array.isArray(ledger?.records) ? ledger.records : [];
   const match = records
     .filter(
       (record) =>
-        record?.source_path === canonicalSource &&
-        record?.content_sha256 === contentSha256 &&
+        comparablePath(record?.source_path) === canonicalSource &&
+        contentHashes.includes(record?.content_sha256) &&
         typeof record?.imported_thread_id === "string"
     )
     .at(-1);
@@ -711,7 +720,7 @@ async function requestExternalAgentSessionImport(client, params) {
 
   client.setNotificationHandler((message) => {
     if (message.method === EXTERNAL_AGENT_IMPORT_COMPLETED) {
-      resolveCompleted();
+      resolveCompleted(message.params?.itemTypeResults ?? []);
       return;
     }
     previousHandler?.(message);
@@ -722,7 +731,7 @@ async function requestExternalAgentSessionImport(client, params) {
 
   try {
     await client.request("externalAgentConfig/import", params);
-    await completed;
+    return await completed;
   } finally {
     clearTimeout(timeout);
     client.setNotificationHandler(previousHandler ?? null);
@@ -1055,6 +1064,20 @@ export async function runAppServerReview(cwd, options = {}) {
   });
 }
 
+async function importSessionOnce(client, sourcePath, cwd) {
+  const hashBefore = sourceContentSha256(sourcePath);
+  const results = await requestExternalAgentSessionImport(client, externalAgentSessionMigration(sourcePath, cwd));
+  const hashAfter = sourceContentSha256(sourcePath);
+  const sessionResults = results.filter((result) => result.itemType === "SESSIONS");
+  const success = sessionResults.flatMap((result) => result.successes ?? []).find((entry) => entry.target);
+  return {
+    // Codex reports no success for content that it imported before, so look in its ledger then.
+    threadId: success?.target ?? importedThreadIdForSource(sourcePath, [hashBefore, hashAfter]),
+    failure: sessionResults.flatMap((result) => result.failures ?? [])[0]?.message ?? null,
+    sourceChanged: hashBefore !== hashAfter
+  };
+}
+
 export async function importExternalAgentSession(cwd, options = {}) {
   const availability = getCodexAvailability(cwd);
   if (!availability.available) {
@@ -1066,8 +1089,14 @@ export async function importExternalAgentSession(cwd, options = {}) {
 
   return withDirectAppServer(cwd, async (client) => {
     emitProgress(options.onProgress, "Importing Claude session into Codex.", "transferring");
+    let result;
     try {
-      await requestExternalAgentSessionImport(client, externalAgentSessionMigration(options.sourcePath, cwd));
+      result = await importSessionOnce(client, options.sourcePath, cwd);
+      // Codex skips a repeated import without an error when Claude writes to the file meanwhile.
+      for (let retry = 0; retry < IMPORT_RETRIES && result.sourceChanged && !result.threadId && !result.failure; retry += 1) {
+        await new Promise((resolve) => setTimeout(resolve, IMPORT_RETRY_DELAY_MS));
+        result = await importSessionOnce(client, options.sourcePath, cwd);
+      }
     } catch (error) {
       if (error?.rpcCode === -32601) {
         throw new Error(
@@ -1077,9 +1106,12 @@ export async function importExternalAgentSession(cwd, options = {}) {
       }
       throw error;
     }
-    const threadId = importedThreadIdForSource(options.sourcePath);
+    const { threadId } = result;
     if (!threadId) {
-      const stderr = cleanCodexStderr(client.stderr);
+      if (result.sourceChanged && !result.failure) {
+        throw new Error("The Claude session file kept changing during the import. Retry when Claude is idle.");
+      }
+      const stderr = result.failure ?? cleanCodexStderr(client.stderr);
       throw new Error(
         `Codex reported that the Claude import completed, but did not record an imported thread.${stderr ? `\n${stderr}` : " Check the Codex app-server logs for the underlying import error."}`
       );

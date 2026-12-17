@@ -32,6 +32,39 @@ export function isProbablyText(buffer) {
   return true;
 }
 
+// Claude Code on Windows can leave a hook's stdin open, so stop at the first complete JSON value.
+export async function readHookInput(timeoutMs = 2000) {
+  const { stdin } = process;
+  let raw = "";
+  stdin.setEncoding("utf8");
+  try {
+    return await new Promise((resolve, reject) => {
+      const finish = () => {
+        clearTimeout(timer);
+        try {
+          resolve(raw.trim() ? JSON.parse(raw) : {});
+        } catch (error) {
+          reject(error);
+        }
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      stdin.on("data", (chunk) => {
+        raw += chunk;
+        try {
+          resolve(JSON.parse(raw));
+          clearTimeout(timer);
+        } catch {
+          // The JSON is not complete yet.
+        }
+      });
+      stdin.on("end", finish);
+      stdin.on("error", finish);
+    });
+  } finally {
+    stdin.destroy();
+  }
+}
+
 export function readStdinIfPiped() {
   if (process.stdin.isTTY) {
     return "";
