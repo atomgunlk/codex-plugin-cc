@@ -4,6 +4,9 @@ import path from "node:path";
 import process from "node:process";
 import { spawnSync } from "node:child_process";
 
+import { loadBrokerSession } from "../plugins/codex/scripts/lib/broker-lifecycle.mjs";
+import { terminateProcessTree } from "../plugins/codex/scripts/lib/process.mjs";
+
 // A Claude session sets these, and they would point tests at the real plugin state.
 for (const name of Object.keys(process.env)) {
   if (name.startsWith("CODEX_COMPANION_") || ["CLAUDE_PLUGIN_DATA", "CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_ENV_FILE"].includes(name)) {
@@ -11,8 +14,22 @@ for (const name of Object.keys(process.env)) {
   }
 }
 
+const testWorkspaces = new Set();
+
+// Commands under test start detached brokers that would outlive the test run.
+process.on("exit", () => {
+  for (const cwd of testWorkspaces) {
+    const pid = loadBrokerSession(cwd)?.pid;
+    if (Number.isFinite(pid)) {
+      terminateProcessTree(pid);
+    }
+  }
+});
+
 export function makeTempDir(prefix = "codex-plugin-test-") {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  testWorkspaces.add(dir);
+  return dir;
 }
 
 export function writeExecutable(filePath, source) {
@@ -31,6 +48,7 @@ export function run(command, args, options = {}) {
 }
 
 export function initGitRepo(cwd) {
+  testWorkspaces.add(cwd);
   run("git", ["init", "-b", "main"], { cwd });
   run("git", ["config", "user.name", "Codex Plugin Tests"], { cwd });
   run("git", ["config", "user.email", "tests@example.com"], { cwd });

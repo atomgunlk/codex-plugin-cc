@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import process from "node:process";
 
+import { readHookInput } from "./lib/fs.mjs";
 import { terminateProcessTree } from "./lib/process.mjs";
 import { BROKER_ENDPOINT_ENV } from "./lib/app-server.mjs";
 import {
@@ -20,23 +21,21 @@ import { resolveWorkspaceRoot } from "./lib/workspace.mjs";
 export const SESSION_ID_ENV = "CODEX_COMPANION_SESSION_ID";
 const PLUGIN_DATA_ENV = "CLAUDE_PLUGIN_DATA";
 
-function readHookInput() {
-  const raw = fs.readFileSync(0, "utf8").trim();
-  if (!raw) {
-    return {};
-  }
-  return JSON.parse(raw);
-}
-
 function shellEscape(value) {
   return `'${String(value).replace(/'/g, `'\"'\"'`)}'`;
 }
 
-function appendEnvVar(name, value) {
+function setEnvVar(name, value) {
   if (!process.env.CLAUDE_ENV_FILE || value == null || value === "") {
     return;
   }
-  fs.appendFileSync(process.env.CLAUDE_ENV_FILE, `export ${name}=${shellEscape(value)}\n`, "utf8");
+  // SessionStart also runs on resume and compaction. Replace the old line, because
+  // Claude Code puts this whole file in front of every Bash command.
+  const prefix = `export ${name}=`;
+  const current = fs.existsSync(process.env.CLAUDE_ENV_FILE) ? fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8") : "";
+  const kept = current.split("\n").filter((line) => !line.startsWith(prefix)).join("\n");
+  const separator = kept && !kept.endsWith("\n") ? "\n" : "";
+  fs.writeFileSync(process.env.CLAUDE_ENV_FILE, `${kept}${separator}${prefix}${shellEscape(value)}\n`, "utf8");
 }
 
 function cleanupSessionJobs(cwd, sessionId) {
@@ -75,9 +74,9 @@ function cleanupSessionJobs(cwd, sessionId) {
 }
 
 function handleSessionStart(input) {
-  appendEnvVar(SESSION_ID_ENV, input.session_id);
-  appendEnvVar(TRANSCRIPT_PATH_ENV, input.transcript_path);
-  appendEnvVar(PLUGIN_DATA_ENV, process.env[PLUGIN_DATA_ENV]);
+  setEnvVar(SESSION_ID_ENV, input.session_id);
+  setEnvVar(TRANSCRIPT_PATH_ENV, input.transcript_path);
+  setEnvVar(PLUGIN_DATA_ENV, process.env[PLUGIN_DATA_ENV]);
 }
 
 async function handleSessionEnd(input) {
@@ -114,7 +113,7 @@ async function handleSessionEnd(input) {
 }
 
 async function main() {
-  const input = readHookInput();
+  const input = await readHookInput();
   const eventName = process.argv[2] ?? input.hook_event_name ?? "";
 
   if (eventName === "SessionStart") {

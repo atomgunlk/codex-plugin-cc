@@ -29,7 +29,7 @@ function resolveUserPath(cwd, value) {
   if (value === "~") {
     return os.homedir();
   }
-  if (String(value).startsWith("~/")) {
+  if (/^~[\\/]/.test(String(value))) {
     return path.join(os.homedir(), String(value).slice(2));
   }
   return ensureAbsolutePath(cwd, value);
@@ -78,7 +78,9 @@ export async function withClaudeImportHome(sourcePath, importSession) {
     });
   } finally {
     // Remove the link by itself first, so cleanup can never reach the real config directory.
-    fs.rmSync(claudeLink, { force: true });
+    if (fs.lstatSync(claudeLink, { throwIfNoEntry: false })) {
+      fs.unlinkSync(claudeLink);
+    }
     fs.rmSync(importHome, { recursive: true, force: true });
   }
 }

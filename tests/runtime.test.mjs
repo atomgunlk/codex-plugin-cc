@@ -220,6 +220,7 @@ test("transfer delegates the current Claude session directly to native import", 
     env: {
       ...buildEnv(binDir),
       HOME: home,
+      USERPROFILE: home,
       CODEX_HOME: path.join(home, ".codex"),
       CODEX_COMPANION_TRANSCRIPT_PATH: sourcePath
     }
@@ -267,6 +268,7 @@ test("transfer imports directly from a custom Claude config directory", () => {
       env: {
         ...buildEnv(binDir),
         HOME: home,
+      USERPROFILE: home,
         CLAUDE_CONFIG_DIR: configDir,
         CODEX_COMPANION_TRANSCRIPT_PATH: sourcePath
       }
@@ -285,6 +287,29 @@ test("transfer imports directly from a custom Claude config directory", () => {
   assert.equal(fs.existsSync(path.join(home, ".codex", "external_agent_session_imports.json")), true);
   assert.equal(fs.existsSync(path.join(home, ".claude")), false);
 });
+
+for (const behavior of ["external-import-live-session", "external-import-skips-once"]) {
+  test(`transfer works while Claude is still writing the session file (${behavior})`, () => {
+    const home = makeTempDir();
+    const repo = path.join(home, "repo");
+    const binDir = makeTempDir();
+    const projectDir = path.join(home, ".claude", "projects", "-repo");
+    const sourcePath = path.join(projectDir, "sess-live.jsonl");
+    fs.mkdirSync(repo, { recursive: true });
+    fs.mkdirSync(projectDir, { recursive: true });
+    installFakeCodex(binDir, behavior);
+    initGitRepo(repo);
+    fs.writeFileSync(sourcePath, `${JSON.stringify({ type: "user", cwd: repo, message: { role: "user", content: "Hi" } })}\n`);
+
+    const result = run("node", [SCRIPT, "transfer", "--source", sourcePath, "--json"], {
+      cwd: repo,
+      env: { ...buildEnv(binDir), HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, ".codex") }
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).threadId, "thr_1");
+  });
+}
 
 test("transfer reports an actionable upgrade error when native import is unsupported", () => {
   const home = makeTempDir();
@@ -307,6 +332,7 @@ test("transfer reports an actionable upgrade error when native import is unsuppo
     env: {
       ...buildEnv(binDir),
       HOME: home,
+      USERPROFILE: home,
       CODEX_HOME: path.join(home, ".codex")
     }
   });
@@ -337,6 +363,7 @@ test("transfer fails visibly when native import completes without a ledger recor
     env: {
       ...buildEnv(binDir),
       HOME: home,
+      USERPROFILE: home,
       CODEX_HOME: path.join(home, ".codex")
     }
   });
@@ -362,7 +389,7 @@ test("transfer rejects sources outside the Claude projects directory", () => {
 
   const result = run("node", [SCRIPT, "transfer", "--source", sourcePath], {
     cwd: repo,
-    env: { ...buildEnv(binDir), HOME: home }
+    env: { ...buildEnv(binDir), HOME: home, USERPROFILE: home }
   });
 
   assert.notEqual(result.status, 0);
@@ -738,6 +765,75 @@ test("session start hook exports the Claude session id, transcript path, and plu
     fs.readFileSync(envFile, "utf8"),
     `export CODEX_COMPANION_SESSION_ID='sess-current'\nexport CODEX_COMPANION_TRANSCRIPT_PATH='${transcriptPath}'\nexport CLAUDE_PLUGIN_DATA='${pluginDataDir}'\n`
   );
+});
+
+test("session start hook does not repeat exports in the Claude env file", () => {
+  const repo = makeTempDir();
+  const envFile = path.join(makeTempDir(), "claude-env.sh");
+  fs.writeFileSync(envFile, "export OTHER='keep'\n", "utf8");
+  const start = (sessionId) =>
+    run("node", [SESSION_HOOK, "SessionStart"], {
+      cwd: repo,
+      env: { ...process.env, CLAUDE_ENV_FILE: envFile },
+      input: JSON.stringify({ session_id: sessionId, cwd: repo })
+    });
+
+  for (const sessionId of ["sess-1", "sess-1", "sess-2"]) {
+    assert.equal(start(sessionId).status, 0);
+  }
+  assert.equal(fs.readFileSync(envFile, "utf8"), "export OTHER='keep'\nexport CODEX_COMPANION_SESSION_ID='sess-2'\n");
+});
+
+test("hooks finish when Claude keeps stdin open", async () => {
+  const repo = makeTempDir();
+  for (const args of [[STOP_HOOK], [SESSION_HOOK, "SessionStart"]]) {
+    for (const input of [JSON.stringify({ session_id: "sess-open", cwd: repo }), ""]) {
+      const child = spawn(process.execPath, args, { cwd: repo, stdio: ["pipe", "ignore", "pipe"] });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+      child.stdin.on("error", () => {});
+      child.stdin.write(input);
+      const code = await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          child.kill();
+          resolve("timeout");
+        }, 8000);
+        child.on("exit", (exitCode) => {
+          clearTimeout(timer);
+          resolve(exitCode);
+        });
+      });
+      assert.equal(code, 0, `${args.join(" ")} ${stderr}`);
+    }
+  }
+});
+
+test("task ignores stray non-JSON lines on the app-server stdout", () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir, "stdout-noise");
+  initGitRepo(repo);
+
+  const result = run("node", [SCRIPT, "task", "check the repo"], { cwd: repo, env: buildEnv(binDir) });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Handled the requested task/);
+});
+
+test("setup finds Codex when SHELL points to a missing shell", () => {
+  const repo = makeTempDir();
+  const binDir = makeTempDir();
+  installFakeCodex(binDir);
+
+  const result = run("node", [SCRIPT, "setup", "--json"], {
+    cwd: repo,
+    env: { ...buildEnv(binDir), SHELL: path.join(binDir, "missing-shell") }
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).codex.available, true);
 });
 
 test("write task output focuses on the Codex result without generic follow-up hints", () => {

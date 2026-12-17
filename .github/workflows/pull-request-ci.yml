@@ -8,9 +8,13 @@ permissions:
 
 jobs:
   ci:
-    name: CI
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    name: CI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Check out repository
@@ -31,5 +35,10 @@ jobs:
       - name: Run test suite
         run: npm test
 
+      - name: Check transfer with the real Codex CLI
+        run: node scripts/smoke-transfer.mjs
+
+      # The build script uses mkdir -p, and the types do not depend on the platform.
       - name: Run build
+        if: runner.os == 'Linux'
         run: npm run build
