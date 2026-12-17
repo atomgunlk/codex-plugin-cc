@@ -35,7 +35,9 @@ jobs:
       - name: Run test suite
         run: npm test
 
+      # Run this even when a test fails, so one push shows all problems.
       - name: Check transfer with the real Codex CLI
+        if: ${{ !cancelled() }}
         run: node scripts/smoke-transfer.mjs
 
       # The build script uses mkdir -p, and the types do not depend on the platform.
